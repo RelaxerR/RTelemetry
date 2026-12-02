@@ -141,8 +141,9 @@ public sealed class TelemetryClient : ITelemetryClient, IAsyncDisposable, IDispo
             {
                 var timestamp = _time.GetTimestamp();
                 var duration = expiry - _time.GetUtcNow();
-                if (_anchoredDeadline is { } anchored && expiry <= anchored)
+                if (_anchoredDeadline is { } anchored)
                 {
+                    // При продлении учитываем только прибавку серверного срока, даже если локальные часы отстали.
                     var remaining = _deadlineDuration - _time.GetElapsedTime(_deadlineStarted, timestamp) - (anchored - expiry);
                     if (remaining < duration) duration = remaining;
                 }

@@ -79,6 +79,31 @@ public sealed class ConsentGateTests
     }
 
     [Fact]
+    public async Task RenewingDeadlineAfterClockRollbackAllowsOnlyTheServerExtension()
+    {
+        var clock = new Clock();
+        var store = new InMemoryTelemetryStorage();
+        var sent = new Transport();
+        await using var client = new TelemetryClient(Options(), sent, store, clock);
+        client.SetConsent(ConsentState.Granted);
+        client.ConfigureConsentGate((_, _) => Task.FromResult(true));
+        var expiry = clock.Now.AddDays(7);
+        client.SetCollectionDeadline(expiry);
+        clock.Advance(TimeSpan.FromDays(6));
+        clock.Now = clock.Now.AddDays(-5);
+        client.SetCollectionDeadline(expiry.AddDays(1));
+
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.True(client.IsCollectionEnabled);
+        clock.Advance(TimeSpan.FromDays(1));
+        Assert.False(client.IsCollectionEnabled);
+        client.Track("after.deadline");
+        await client.FlushAsync();
+        Assert.Empty(store.LoadQueue());
+        Assert.Empty(sent.Batches);
+    }
+
+    [Fact]
     public async Task RestartAndFlushDiscardExpiredEventsBeforeNewConfirmation()
     {
         var clock = new Clock();

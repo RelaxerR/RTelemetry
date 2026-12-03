@@ -43,7 +43,7 @@ public sealed class PostgresEventStore(IDbContextFactory<TelemetryDbContext> fac
         var end = new DateTimeOffset(to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
         var query = db.Events.AsNoTracking().Where(e => e.ReceivedAtUtc >= start && e.ReceivedAtUtc < end);
         if (project is not null) query = query.Where(e => e.Project == project);
-        await foreach (var payload in query.Select(e => e.Payload).AsAsyncEnumerable().WithCancellation(cancellationToken))
+        await foreach (var payload in query.OrderBy(e => e.ReceivedAtUtc).ThenBy(e => e.Id).Select(e => e.Payload).AsAsyncEnumerable().WithCancellation(cancellationToken))
             yield return JsonSerializer.Deserialize<StoredEvent>(payload, TelemetryProtocol.JsonOptions)!;
     }
 
@@ -66,9 +66,28 @@ public sealed class PostgresEventStore(IDbContextFactory<TelemetryDbContext> fac
             SELECT pg_advisory_xact_lock(hashtextextended(CAST({installId} AS text), 0))
             """, cancellationToken);
 
-    public async Task<int> DeleteBeforeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken)
+    public async Task<Dictionary<string, DateTimeOffset>> OldestByProjectAsync(CancellationToken cancellationToken)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        return await db.Events.Where(e => e.ReceivedAtUtc < cutoff).ExecuteDeleteAsync(cancellationToken);
+        return await db.Events.GroupBy(e => e.Project)
+            .Select(g => new { Project = g.Key, First = g.Min(e => e.ReceivedAtUtc) })
+            .ToDictionaryAsync(x => x.Project, x => x.First, cancellationToken);
+    }
+
+    public async Task<int> DeleteBeforeAsync(string project, DateTimeOffset cutoff, DateTimeOffset? confirmedSince, CancellationToken cancellationToken)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var expired = db.Events.Where(e => e.Project == project && e.ReceivedAtUtc < cutoff);
+        if (confirmedSince.HasValue) expired = expired.Where(e => e.ExportConfirmedAtUtc > confirmedSince);
+        return await expired.ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public async Task MarkExportedAsync(string project, ExportedEvent[] events, DateTimeOffset confirmedAt, CancellationToken cancellationToken)
+    {
+        var ids = events.Select(e => e.Id).ToArray();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        await db.Events.Where(e => e.Project == project && ids.Contains(e.Id) &&
+                (e.ExportConfirmedAtUtc == null || e.ExportConfirmedAtUtc < confirmedAt))
+            .ExecuteUpdateAsync(set => set.SetProperty(e => e.ExportConfirmedAtUtc, confirmedAt), cancellationToken);
     }
 }

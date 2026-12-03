@@ -12,6 +12,7 @@ public sealed class EventRow
     public string Name { get; set; } = "";
     public string AppVersion { get; set; } = "";
     public string? ContentVersion { get; set; }
+    public DateTimeOffset? ExportConfirmedAtUtc { get; set; }
     public DateTimeOffset ReceivedAtUtc { get; set; }
     public DateTimeOffset TimestampUtc { get; set; }
     public string Payload { get; set; } = "";

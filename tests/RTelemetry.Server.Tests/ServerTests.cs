@@ -249,7 +249,7 @@ public sealed class ServerTests
         var now = DateTimeOffset.UtcNow;
         await store.AppendAsync([StoredEvent.From(batch, batch.Events[0], now.AddDays(-100)),
             StoredEvent.From(batch, batch.Events[0] with { Id = Guid.NewGuid() }, now)], default);
-        Assert.Equal(1, await store.DeleteBeforeAsync(now.AddDays(-90), default));
+        Assert.Equal(1, await store.DeleteBeforeAsync(batch.Project, now.AddDays(-90), null, default));
         Assert.Equal(1, await store.DeleteInstallAsync(batch.InstallId, default));
         Assert.Equal(0, await store.DeleteInstallAsync(batch.InstallId, default));
     }
@@ -289,7 +289,7 @@ public sealed class PostgresTests
             var old = e with { Id = Guid.NewGuid(), InstallId = Guid.NewGuid(), ReceivedAtUtc = now.AddDays(-100) };
             var laterStore = new PostgresEventStore(new Factory(options));
             Assert.Equal(1, await laterStore.AppendAsync([old, e], default));
-            Assert.True(await store.DeleteBeforeAsync(now.AddDays(-90), default) >= 1);
+            Assert.True(await store.DeleteBeforeAsync(batch.Project, now.AddDays(-90), null, default) >= 1);
             Assert.False(await db.Events.AnyAsync(x => x.Id == e.Id));
         }
         finally { await store.DeleteInstallAsync(e.InstallId, default); }

@@ -43,7 +43,7 @@ public sealed class PostgresEventStore(IDbContextFactory<TelemetryDbContext> fac
         var end = new DateTimeOffset(to.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
         var query = db.Events.AsNoTracking().Where(e => e.ReceivedAtUtc >= start && e.ReceivedAtUtc < end);
         if (project is not null) query = query.Where(e => e.Project == project);
-        await foreach (var payload in query.Select(e => e.Payload).AsAsyncEnumerable().WithCancellation(cancellationToken))
+        await foreach (var payload in query.OrderBy(e => e.ReceivedAtUtc).ThenBy(e => e.Id).Select(e => e.Payload).AsAsyncEnumerable().WithCancellation(cancellationToken))
             yield return JsonSerializer.Deserialize<StoredEvent>(payload, TelemetryProtocol.JsonOptions)!;
     }
 

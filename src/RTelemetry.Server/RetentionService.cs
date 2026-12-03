@@ -26,16 +26,20 @@ public sealed class RetentionService(IEventStore store, IOptions<TelemetryServer
         var now = time.GetUtcNow();
         foreach (var (project, oldest) in await store.OldestByProjectAsync(token))
         {
-            options.Value.Projects.TryGetValue(project, out var settings);
-            var days = settings?.RetentionDays ?? options.Value.RetentionDays;
+            if (!options.Value.Projects.TryGetValue(project, out var settings))
+            {
+                logger.LogWarning("Retention paused for {Project}: project has no configured policy", project);
+                continue;
+            }
+            var days = settings.RetentionDays ?? options.Value.RetentionDays;
             var cutoff = now.AddDays(-days);
-            if (oldest >= cutoff.AddDays(14)) continue;
+            if (oldest > cutoff.AddDays(14)) continue;
             logger.LogWarning("Project {Project}: retention is {Days} days; oldest receipt {OldestUtc} UTC expires by {ExpiryUtc} UTC",
                 project, days, oldest, oldest.AddDays(days));
             if (oldest >= cutoff) continue;
 
-            var protectedProject = settings == null || ((settings.RequireExportBeforeDeletion ||
-                settings.RequireInstallAuthorization) && !settings.AllowUnexportedDeletion);
+            var protectedProject = (settings.RequireExportBeforeDeletion ||
+                settings.RequireInstallAuthorization) && !settings.AllowUnexportedDeletion;
             if (protectedProject)
                 logger.LogWarning("Retention for {Project} skips expired records without a confirmed export in the last 24 hours", project);
             var count = await store.DeleteBeforeAsync(project, cutoff, protectedProject ? now.AddDays(-1) : null, token);

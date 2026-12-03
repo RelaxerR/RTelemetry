@@ -11,6 +11,22 @@ namespace RTelemetry.Server.Tests;
 public sealed class ExportRetentionTests
 {
     [Fact]
+    public async Task RemovedProjectKeepsDataEvenWithAPreviousConfirmation()
+    {
+        using var factory = new ServerFactory();
+        using var client = factory.CreateClient();
+        var store = factory.Services.GetRequiredService<IEventStore>();
+        var now = DateTimeOffset.UtcNow;
+        var batch = ServerTests.Batch();
+        var row = StoredEvent.From(batch, batch.Events[0], now.AddDays(-100)) with { Project = "retired" };
+        await store.AppendAsync([row], default);
+        await store.MarkExportedAsync(row.Project, [new(row.Id, row.ReceivedAtUtc)], now, default);
+        var cleanup = factory.Services.GetServices<IHostedService>().OfType<RetentionService>().Single();
+        await cleanup.CleanupAsync(default);
+        Assert.Equal(1, await store.DeleteInstallAsync(batch.InstallId, default));
+    }
+
+    [Fact]
     public async Task ConfirmedPeriodOnlyAllowsDeletionOfCoveredExpiredReceipts()
     {
         using var factory = new ServerFactory();

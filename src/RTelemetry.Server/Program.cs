@@ -10,7 +10,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.ConfigureKestrel(kestrel => kestrel.Limits.MaxRequestBodySize = 1024 * 1024);
 builder.Services.AddOptions<TelemetryServerOptions>()
     .Bind(builder.Configuration.GetSection(TelemetryServerOptions.SectionName))
-    .Validate(o => o.RetentionDays > 0 && o.RateLimit.RequestsPerMinutePerIp > 0 && o.RateLimit.RequestsPerMinutePerProject > 0,
+    .Validate(o => o.RetentionDays is > 0 and <= 36500 && o.Projects.All(p => TelemetrySchema.IsValidName(p.Key) && p.Value.RetentionDays is null or (> 0 and <= 36500)) && o.RateLimit.RequestsPerMinutePerIp > 0 && o.RateLimit.RequestsPerMinutePerProject > 0,
         "Retention and rate limits must be positive")
     .Validate(o => o.Projects.Values.All(project => project.HasValidAuthorizationConfiguration()),
         "Install authorization requires a valid HTTPS URL and a server key").ValidateOnStart();
@@ -26,6 +26,7 @@ if (storage.Provider.Equals("Postgres", StringComparison.OrdinalIgnoreCase))
 else if (storage.Provider.Equals("JsonLines", StringComparison.OrdinalIgnoreCase))
     builder.Services.AddSingleton<IEventStore, JsonLinesEventStore>();
 else throw new InvalidOperationException("Unknown RTelemetry:Storage:Provider");
+builder.Services.AddSingleton<ProjectExports>();
 builder.Services.AddHostedService<RetentionService>();
 builder.Services.AddSingleton<IngestRateLimiter>();
 builder.Services.AddRateLimiter(o =>
@@ -71,6 +72,8 @@ app.MapDelete("/v1/admin/installs/{installId:guid}", async (Guid installId, Http
     var deleted = await store.DeleteInstallAsync(installId, cancellationToken);
     return Results.Ok(new { deleted });
 });
+app.MapGet("/v1/admin/projects/{project}/export", ProjectExports.DownloadAsync);
+app.MapPost("/v1/admin/projects/{project}/export/confirm", ProjectExports.ConfirmAsync);
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 app.MapRazorPages();
 app.Run();

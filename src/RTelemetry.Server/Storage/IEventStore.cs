@@ -4,7 +4,7 @@ using RTelemetry.Contracts;
 namespace RTelemetry.Server.Storage;
 
 /// <summary>Событие в хранилище: конверт клиента плюс данные пачки и время приёма.</summary>
-public sealed record StoredEvent
+public record StoredEvent
 {
     public DateTimeOffset ReceivedAtUtc { get; init; }
     public string Project { get; init; } = "";
@@ -39,10 +39,14 @@ public sealed record StoredEvent
     };
 }
 
+public readonly record struct ExportedEvent(Guid Id, DateTimeOffset ReceivedAtUtc);
+
 public interface IEventStore
 {
     Task<int> DeleteInstallAsync(Guid installId, CancellationToken cancellationToken);
-    Task<int> DeleteBeforeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken);
+    Task<Dictionary<string, DateTimeOffset>> OldestByProjectAsync(CancellationToken cancellationToken);
+    Task<int> DeleteBeforeAsync(string project, DateTimeOffset cutoff, DateTimeOffset? confirmedSince, CancellationToken cancellationToken);
+    Task MarkExportedAsync(string project, ExportedEvent[] events, DateTimeOffset confirmedAt, CancellationToken cancellationToken);
 
     /// <summary>Возвращает число событий из установок, для которых не зарегистрировано удаление.</summary>
     Task<int> AppendAsync(IReadOnlyList<StoredEvent> events, CancellationToken cancellationToken);

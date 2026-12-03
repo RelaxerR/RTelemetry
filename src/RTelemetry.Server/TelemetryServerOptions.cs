@@ -22,6 +22,10 @@ public sealed class TelemetryServerOptions
 
 public sealed class ProjectOptions
 {
+    public int? RetentionDays { get; set; }
+    public bool RequireExportBeforeDeletion { get; set; }
+    public bool AllowUnexportedDeletion { get; set; }
+
     public string ApiKey { get; set; } = "";
 
     /// <summary>HTTPS-эндпоинт проверки установки перед приёмом событий.</summary>

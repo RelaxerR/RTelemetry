@@ -17,7 +17,7 @@ namespace RTelemetry.Server.Storage.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.14")
+                .HasAnnotation("ProductVersion", "10.0.15")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -43,6 +43,9 @@ namespace RTelemetry.Server.Storage.Migrations
 
                     b.Property<string>("ContentVersion")
                         .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ExportConfirmedAtUtc")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("InstallId")
                         .HasColumnType("uuid");

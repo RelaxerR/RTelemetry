@@ -12,6 +12,11 @@ namespace RTelemetry.Server.Storage;
 /// </summary>
 public sealed class JsonLinesEventStore : IEventStore
 {
+    private sealed record JsonLine : StoredEvent
+    {
+        public DateTimeOffset? ExportConfirmedAtUtc { get; init; }
+    }
+
     private readonly string _root;
     private readonly SemaphoreSlim _writeLock = new(1, 1);
 
@@ -86,12 +91,46 @@ public sealed class JsonLinesEventStore : IEventStore
     }
 
     public Task<int> DeleteInstallAsync(Guid installId, CancellationToken cancellationToken) =>
-        DeleteAsync(e => e.InstallId == installId, cancellationToken, installId);
+        RewriteAsync(e => e.InstallId == installId ? null : e, cancellationToken, installId);
 
-    public Task<int> DeleteBeforeAsync(DateTimeOffset cutoff, CancellationToken cancellationToken) =>
-        DeleteAsync(e => e.ReceivedAtUtc < cutoff, cancellationToken);
+    public async Task<Dictionary<string, DateTimeOffset>> OldestByProjectAsync(CancellationToken cancellationToken)
+    {
+        var result = new Dictionary<string, DateTimeOffset>();
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            foreach (var directory in Directory.EnumerateDirectories(_root))
+            {
+                var project = Path.GetFileName(directory);
+                if (!TelemetrySchema.IsValidName(project)) continue;
+                foreach (var file in Directory.EnumerateFiles(directory, "*.jsonl").Order(StringComparer.Ordinal))
+                {
+                    if (new FileInfo(file).Length == 0) continue;
+                    if (!DateOnly.TryParseExact(Path.GetFileNameWithoutExtension(file), "yyyy-MM-dd",
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var day)) continue;
+                    result[project] = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+                    break;
+                }
+            }
+        }
+        finally { _writeLock.Release(); }
+        return result;
+    }
 
-    private async Task<int> DeleteAsync(Func<StoredEvent, bool> predicate, CancellationToken cancellationToken, Guid? installId = null)
+    public Task<int> DeleteBeforeAsync(string project, DateTimeOffset cutoff, DateTimeOffset? confirmedSince, CancellationToken cancellationToken) =>
+        RewriteAsync(e => e.Project == project && e.ReceivedAtUtc < cutoff &&
+            (confirmedSince == null || e.ExportConfirmedAtUtc > confirmedSince) ? null : e, cancellationToken, project: project);
+
+    public Task MarkExportedAsync(string project, ExportedEvent[] events, DateTimeOffset confirmedAt, CancellationToken cancellationToken)
+    {
+        var covered = events.ToHashSet();
+        return RewriteAsync(e => e.Project == project && covered.Contains(new(e.Id, e.ReceivedAtUtc)) &&
+            (e.ExportConfirmedAtUtc == null || e.ExportConfirmedAtUtc < confirmedAt)
+            ? e with { ExportConfirmedAtUtc = confirmedAt } : e, cancellationToken, project: project);
+    }
+
+    private async Task<int> RewriteAsync(Func<JsonLine, JsonLine?> transform, CancellationToken cancellationToken,
+        Guid? installId = null, string? project = null)
     {
         await _writeLock.WaitAsync(cancellationToken);
         try
@@ -104,17 +143,27 @@ public sealed class JsonLinesEventStore : IEventStore
                 stream.Flush(flushToDisk: true);
             }
             var deleted = 0;
-            foreach (var file in Directory.EnumerateFiles(_root, "*.jsonl", SearchOption.AllDirectories))
+            var directoryToScan = project is null ? _root : Path.Combine(_root, project);
+            if (!Directory.Exists(directoryToScan)) return 0;
+            foreach (var file in Directory.EnumerateFiles(directoryToScan, "*.jsonl", SearchOption.AllDirectories))
             {
                 var retained = new List<string>();
+                var changed = false;
                 foreach (var line in await File.ReadAllLinesAsync(file, cancellationToken))
                 {
-                    StoredEvent? item;
-                    try { item = JsonSerializer.Deserialize<StoredEvent>(line, TelemetryProtocol.JsonOptions); }
-                    catch (JsonException) { continue; }
-                    if (item is not null && predicate(item)) deleted++;
-                    else retained.Add(line);
+                    JsonLine? item;
+                    try { item = JsonSerializer.Deserialize<JsonLine>(line, TelemetryProtocol.JsonOptions); }
+                    catch (JsonException) { retained.Add(line); continue; }
+                    var updated = item is null ? null : transform(item);
+                    if (ReferenceEquals(item, updated)) retained.Add(line);
+                    else
+                    {
+                        changed = true;
+                        if (updated is null) deleted++;
+                        else retained.Add(JsonSerializer.Serialize(updated, TelemetryProtocol.JsonOptions));
+                    }
                 }
+                if (!changed) continue;
                 var temporary = file + ".tmp";
                 try
                 {
